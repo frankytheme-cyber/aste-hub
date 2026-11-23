@@ -196,3 +196,45 @@ def test_fusione_tiene_la_descrizione_piu_completa():
                descrizione="Appartamento al piano primo di mq 85 con cantina e box auto")
     assert _fondi_gruppo([a, b])["descrizione"].endswith("box auto")
     assert _fondi_gruppo([b, a])["descrizione"].endswith("box auto")
+
+
+def test_match_ambiguo_conserva_tutti_i_lotti():
+    lotti = [_lotto("pvp:1", "pvp"), _lotto("pvp:2", "pvp"),
+             _lotto("astegiudiziarie:3", "astegiudiziarie")]
+    assert _ids(_deduplica_cross_portale(lotti)) == _ids(lotti)
+
+
+def test_id_pvp_diversi_prevalgono_sul_match_euristico():
+    lotti = [_lotto("pvp:1", "pvp", id_pvp="1"),
+             _lotto("astalegale:2", "astalegale", id_pvp="2")]
+    assert _ids(_deduplica_cross_portale(lotti)) == _ids(lotti)
+
+
+def test_match_ambiguo_dopo_fusione_esatta():
+    lotti = [_lotto("pvp:1", "pvp", id_pvp="1"),
+             _lotto("astalegale:1", "astalegale", id_pvp="1"),
+             _lotto("pvp:2", "pvp")]
+    assert _ids(_deduplica_cross_portale(lotti)) == ["astalegale:1", "pvp:2"]
+
+
+def test_destinazione_scraping_e_catalogo_vuoto(tmp_path, monkeypatch):
+    import asyncio
+    from scraper import main
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(main, "DATA_FILE", "aste.json")
+    main.save_to_disk([_lotto("pvp:1", "pvp")], "aste.json")
+    originale = (tmp_path / "aste.json").read_bytes()
+
+    async def nessun_risultato(**kwargs):
+        if "prezzo_max" in kwargs:
+            assert "precedenti" not in kwargs
+        else:
+            assert _ids(kwargs["precedenti"]) == ["pvp:1"]
+        return []
+
+    monkeypatch.setattr(main, "scrape_all", nessun_risultato)
+    assert asyncio.run(main.full_scrape_and_save(prezzo_max=0))["saved"]
+    assert (tmp_path / "aste_parziale.json").is_file()
+    assert not asyncio.run(main.full_scrape_and_save())["saved"]
+    assert (tmp_path / "aste.json").read_bytes() == originale

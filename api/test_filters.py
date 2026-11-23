@@ -307,3 +307,20 @@ def test_filtro_ids_per_i_preferiti(client):
     # senza includi_passate l'asta gia' svolta resta nascosta
     r = client.get("/api/immobili", params={"ids": "pvp:1,pvp:4"})
     assert {i["id"] for i in r.json()["items"]} == {"pvp:1"}
+
+
+def test_paginazione(client):
+    assert client.get("/api/immobili", params={"limit": -1}).status_code == 422
+    vuota = client.get("/api/immobili", params={"limit": 0}).json()
+    assert vuota["items"] == [] and vuota["total"] == 3
+    pagina = client.get("/api/immobili", params={"offset": 1, "limit": 1}).json()
+    assert [i["id"] for i in pagina["items"]] == ["astegiudiziarie:2"]
+
+
+@pytest.mark.parametrize("sort", ["prezzo", "-prezzo"])
+def test_sort_prezzo_non_fissato_in_coda(client, monkeypatch, sort):
+    items = [_con("astalegale:3", prezzo=0), _con("pvp:1")]
+    monkeypatch.setattr(api_main, "load_from_disk",
+                        lambda: {"items": items, "updated_at": None})
+    pagina = client.get("/api/immobili", params={"sort": sort}).json()
+    assert [i["id"] for i in pagina["items"]] == ["pvp:1", "astalegale:3"]

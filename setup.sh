@@ -2,9 +2,10 @@
 # Setup iniziale — installa le dipendenze Python
 
 set -e
+cd "$(dirname "$0")"
 
 echo "📦 Installo dipendenze Python..."
-pip install -r requirements.txt
+python3 -m pip install -r requirements.txt
 
 echo "📁 Creo cartella dati..."
 mkdir -p data

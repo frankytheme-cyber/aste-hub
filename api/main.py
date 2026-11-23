@@ -444,7 +444,7 @@ def _filtra(filtri: dict) -> tuple:
 async def get_immobili(
     filtri: dict = Depends(_filtri_richiesta),
     sort: Optional[str] = Query("data_asta", description="Campo ordinamento (prefisso '-' = discendente)"),
-    limit: int = Query(100, le=500),
+    limit: int = Query(100, ge=0, le=500),
     offset: int = Query(0, ge=0),
 ):
     """
@@ -469,6 +469,9 @@ async def get_immobili(
 
         def _valore(x):
             return x["valutazione"]["sconto_omi"]
+    elif sort_field == "prezzo":
+        def _valore(x):
+            return x.get("prezzo") or None  # 0 indica un prezzo non ancora fissato
     else:
         def _valore(x):
             return x.get(sort_field)

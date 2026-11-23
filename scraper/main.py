@@ -181,10 +181,8 @@ def _deduplica_cross_portale(items: list[dict]) -> list[dict]:
 
     Passo 1 (esatto): annunci con lo stesso ``id_pvp`` — astalegale dichiara
     l'annuncio PVP da cui ripubblica.
-    Passo 2 (euristico): stesso comune, prezzo e data d'asta. Se nel gruppo ci
-    sono fonti diverse resta solo il migliore (immagine > astegiudiziarie >
-    astalegale > pvp); se la fonte e' una sola si tiene tutto (sono lotti
-    diversi della stessa procedura). I lotti senza prezzo o data passano intatti.
+    Passo 2 (euristico): stesso comune, prezzo e data d'asta. Si fondono solo gruppi
+    con un annuncio per fonte e senza identificativi PVP contrastanti. I lotti senza prezzo o data passano intatti.
 
     In entrambi i passi il lotto tenuto eredita i campi che non ha dai
     duplicati scartati (vedi ``_CAMPI_COMPLEMENTARI``).
@@ -195,13 +193,16 @@ def _deduplica_cross_portale(items: list[dict]) -> list[dict]:
 
     per_id_pvp: dict[str, list[dict]] = defaultdict(list)
     passo1 = []
+    fonti_originali = {}
     for item in items:
         if item.get("id_pvp"):
             per_id_pvp[str(item["id_pvp"])].append(item)
         else:
             passo1.append(item)
     for group in per_id_pvp.values():
-        passo1.append(_fondi_gruppo(group) if len(group) > 1 else group[0])
+        lotto = _fondi_gruppo(group) if len(group) > 1 else group[0]
+        passo1.append(lotto)
+        fonti_originali[lotto["id"]] = {i.get("fonte") for i in group}
         rimossi += len(group) - 1
 
     buckets: dict[tuple, list[dict]] = defaultdict(list)
@@ -214,7 +215,12 @@ def _deduplica_cross_portale(items: list[dict]) -> list[dict]:
             buckets[key].append(item)
 
     for group in buckets.values():
-        if len({i.get("fonte") for i in group}) <= 1:
+        # Due annunci della stessa fonte o due id PVP distinti rendono
+        # ambiguo il match. Conta anche le fonti già fuse nel primo passo.
+        fonti = [fonte for i in group
+                 for fonte in fonti_originali.get(i["id"], {i.get("fonte")})]
+        id_pvp = {str(i["id_pvp"]) for i in group if i.get("id_pvp")}
+        if len(group) == 1 or len(set(fonti)) < len(fonti) or len(id_pvp) > 1:
             result.extend(group)
             continue
         result.append(_fondi_gruppo(group))
@@ -363,13 +369,13 @@ def save_to_disk(items: list[dict], path: str = DATA_FILE,
     così una lettura concorrente non vede mai un file parziale.
     """
     import tempfile
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    dir_ = os.path.dirname(path) or "."
+    os.makedirs(dir_, exist_ok=True)
     payload = {
         "updated_at": updated_at or (datetime.utcnow().isoformat() + "Z"),
         "count": len(items),
         "items": items,
     }
-    dir_ = os.path.dirname(path) or "."
     with tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=dir_, suffix=".tmp", delete=False
     ) as tmp:
@@ -392,12 +398,20 @@ def load_from_disk(path: str = DATA_FILE) -> dict:
         return {"updated_at": None, "count": 0, "items": []}
 
 
-async def full_scrape_and_save(**kwargs) -> dict:
-    """Esegue scraping completo e salva. Usato dalla FastAPI."""
+async def full_scrape_and_save(*, output=None, **kwargs) -> dict:
+    """Salva il catalogo completo o, per ricerche limitate, un file separato."""
+    parziale = (any(kwargs.get(k) for k in ("regione", "tipo", "data_fine", "max_pages"))
+                or any(kwargs.get(k) is not None for k in ("prezzo_min", "prezzo_max", "scrapers")))
+    destinazione = output or (
+        os.path.join(os.path.dirname(DATA_FILE), "aste_parziale.json") if parziale else DATA_FILE
+    )
+    if not parziale and "precedenti" not in kwargs:
+        kwargs["precedenti"] = load_from_disk(DATA_FILE).get("items")
     items = await scrape_all(**kwargs)
-    if items:
-        save_to_disk(items)
-    return {"scraped": len(items), "saved": bool(items)}
+    if items or (parziale and os.path.realpath(destinazione) != os.path.realpath(DATA_FILE)):
+        save_to_disk(items, destinazione)
+        return {"scraped": len(items), "saved": True}
+    return {"scraped": 0, "saved": False}
 
 
 # Punto di ingresso CLI
@@ -421,25 +435,10 @@ if __name__ == "__main__":
                              "data/aste_parziale.json se ci sono filtri o --max-pages")
     args = parser.parse_args()
 
-    # aste.json e' il catalogo servito dall'API: uno scraping filtrato o troncato
-    # non deve sostituirlo, se non chiedendolo esplicitamente con --output.
-    parziale = any([args.regione, args.tipo, args.prezzo_min, args.prezzo_max,
-                    args.data_fine, args.max_pages])
-    output = args.output or (
-        os.path.join(os.path.dirname(DATA_FILE), "aste_parziale.json") if parziale else DATA_FILE
-    )
-
-    async def main():
-        items = await scrape_all(
-            regione=args.regione,
-            tipo=args.tipo,
-            prezzo_min=args.prezzo_min,
-            prezzo_max=args.prezzo_max,
-            data_fine=args.data_fine,
-            max_pages=args.max_pages,
-            precedenti=None if parziale else load_from_disk(DATA_FILE).get("items"),
-        )
-        save_to_disk(items, output)
-        print(f"\n✅ Scraping completato: {len(items)} immobili salvati in {output}")
-
-    asyncio.run(main())
+    risultato = asyncio.run(full_scrape_and_save(
+        regione=args.regione, tipo=args.tipo, prezzo_min=args.prezzo_min,
+        prezzo_max=args.prezzo_max, data_fine=args.data_fine,
+        max_pages=args.max_pages, output=args.output,
+    ))
+    if not risultato["saved"]:
+        parser.exit(1, "Scraping senza risultati: catalogo conservato.\n")

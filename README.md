@@ -5,7 +5,7 @@ Aggregatore di aste immobiliari giudiziarie italiane. Raccoglie annunci da tre p
 ## Requisiti
 
 - Python 3.9+
-- Node.js 18+
+- Node.js 22 LTS
 - `pip` e `npm`
 
 ## Setup (prima volta)
@@ -38,7 +38,7 @@ Apri **due terminali**:
 npm run dev
 ```
 
-Il backend avvia automaticamente uno scraping in background al primo avvio se non ci sono dati in cache.
+Il backend avvia uno scraping in background all’avvio se il catalogo è vuoto o più vecchio di 6 ore.
 
 ## Struttura
 
@@ -58,7 +58,7 @@ aste-hub/
 │   ├── analizzatore.py   # Analisi perizia con Claude API
 │   └── cache.py          # Cache file-based analisi
 ├── data/
-│   ├── aste.json         # Cache dati scraped (aggiornata ogni 6h)
+│   ├── aste.json         # Catalogo (aggiornato all’avvio se più vecchio di 6h)
 │   └── analisi_cache.json# Cache analisi perizie
 ├── case-asta.jsx         # Frontend React (Vite)
 ├── setup.sh              # Setup iniziale
@@ -87,8 +87,8 @@ aste-hub/
 | `tipo` | string | `Appartamento` |
 | `prezzo_min` | float | `50000` |
 | `prezzo_max` | float | `200000` |
-| `pagina` | int | `1` |
-| `per_pagina` | int | `20` |
+| `offset` | int, da 0 | `0` |
+| `limit` | int, da 0 a 500 | `20` |
 
 ## Scraping da CLI
 
