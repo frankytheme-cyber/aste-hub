@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c1b33">
+  <title>Aste Hub · Accesso</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Source+Serif+4:wght@600;700&family=Material+Icons&display=swap" rel="stylesheet">
+  <style>
+    :root { color-scheme:light; --navy:#0c1b33; --cream:#f6f4f0; --border:#ddd8cf; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--cream); color:var(--navy); font-family:'DM Sans',sans-serif; -webkit-font-smoothing:antialiased; }
+    ::selection { color:white; background:#b5502e; }
+    header { background:var(--navy); color:white; padding:24px; }
+    .brand { max-width:1152px; margin:auto; display:flex; align-items:center; gap:12px; }
+    .brand-icon { width:38px; height:38px; display:grid; place-items:center; background:#29364c; border-radius:8px; }
+    .icon { font-family:'Material Icons'; font-weight:normal; font-style:normal; font-size:22px; line-height:1; display:inline-block; }
+    .brand-icon.icon { display:grid; }
+    .brand-name { font:700 18px 'Source Serif 4',Georgia,serif; }
+    .brand-description { color:#c4cbd5; font-size:12px; margin-top:3px; }
+    main { min-height:calc(100svh - 90px); padding:64px 24px; display:grid; place-items:center; }
+    .access { width:100%; max-width:440px; background:white; border:1px solid var(--border); border-radius:12px; padding:40px; }
+    h1 { margin:0 0 14px; font:600 36px/1.15 'Source Serif 4',Georgia,serif; letter-spacing:-.6px; }
+    .intro { margin:0; color:#555; font-size:15px; line-height:1.65; }
+    .account { margin:28px 0 24px; padding:16px 0; border-top:1px solid var(--border); border-bottom:1px solid var(--border); }
+    .account-label { display:flex; gap:7px; align-items:center; color:#555; font-size:12px; margin-bottom:6px; }
+    .account-label .icon { font-size:16px; }
+    .email { font-size:15px; font-weight:600; overflow-wrap:anywhere; }
+    .login { display:flex; align-items:center; justify-content:center; gap:10px; min-height:50px; padding:12px 18px; background:var(--navy); color:white; text-decoration:none; font-weight:600; font-size:15px; border-radius:7px; transition:background .15s ease; }
+    .login:hover { background:#1c2e4a; }
+    .login:active { background:#293e5e; }
+    .login:focus-visible { outline:3px solid #b5502e; outline-offset:4px; }
+    .login .icon { font-size:19px; }
+    @media(max-width:480px) { header { padding:20px; } main { padding:36px 20px; align-items:start; } .access { padding:30px 24px; } h1 { font-size:32px; } .brand-description { max-width:250px; line-height:1.5; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="brand-icon icon" aria-hidden="true">gavel</span>
+      <div><div class="brand-name">Case all’Asta</div><div class="brand-description">Aste giudiziarie da PVP, Astegiudiziarie e Astalegale</div></div>
+    </div>
+  </header>
+  <main>
+    <section class="access" aria-labelledby="access-title">
+      <h1 id="access-title">Accedi ad Aste Hub</h1>
+      <p class="intro">Ritrova le tue ricerche e approfondisci gli immobili all’asta.</p>
+      <div class="account">
+        <div class="account-label"><span class="icon" aria-hidden="true">lock_outline</span>Accesso riservato</div>
+        <div class="email">Solo account Google autorizzato</div>
+      </div>
+      <a class="login" href="/auth/login">Accedi con Google <span class="icon" aria-hidden="true">arrow_forward</span></a>
+    </section>
+  </main>
+</body>
+</html>

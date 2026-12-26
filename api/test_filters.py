@@ -324,3 +324,21 @@ def test_sort_prezzo_non_fissato_in_coda(client, monkeypatch, sort):
                         lambda: {"items": items, "updated_at": None})
     pagina = client.get("/api/immobili", params={"sort": sort}).json()
     assert [i["id"] for i in pagina["items"]] == ["pvp:1", "astalegale:3"]
+
+
+def test_ricerca_limitrofi_con_esclusioni_in_lista_e_mappa(client, monkeypatch):
+    lotti = [
+        ("1", "Pontassieve", "Via Bacone", ""),
+        ("2", "Pontassieve", "Località Acone", ""),
+        ("3", "Pontassieve", "Via Roma", "Abitazione in frazione S. Brigida"),
+        ("4", "Pelago", "Via Roma", ""),
+        ("5", "Milano", "Via Roma", ""),
+    ]
+    items = [{**ITEMS[0], "id": id_, "comune": comune, "indirizzo": via,
+              "descrizione": desc, "lat": 43.77, "lng": 11.44}
+             for id_, comune, via, desc in lotti]
+    monkeypatch.setattr(api_main, "load_from_disk", lambda: {"items": items, "updated_at": None})
+    params = {"comune": "Pontassieve, Pelago", "escludi": "Acone, Santa Brigida"}
+    assert _ids(client.get("/api/immobili", params=params).json()["items"]) == {"1", "4"}
+    punti = client.get("/api/immobili/mappa", params=params).json()["punti"]
+    assert {p[0] for p in punti} == {"1", "4"}

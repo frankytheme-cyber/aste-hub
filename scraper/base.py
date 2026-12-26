@@ -50,6 +50,12 @@ RE_IMMOBILE = re.compile(
 
 
 def _is_immobile(item: dict) -> bool:
+    # Astalegale antepone questa categoria anche agli arredi e alle attrezzature.
+    # "alberghiera" da sola fa scattare sia il tipo commerciale sia RE_IMMOBILE.
+    if item.get("fonte") == "astalegale":
+        categoria, _, descrizione = (item.get("titolo") or "").partition(" — ")
+        if categoria.casefold() == "commercio al dettaglio, ristorazione e industria alberghiera":
+            return bool(RE_IMMOBILE.search(descrizione) or RE_IMMOBILE.search(item.get("indirizzo") or ""))
     if (item.get("tipo") or "").lower() in TIPI_IMMOBILE:
         return True
     return bool(RE_IMMOBILE.search(item.get("titolo") or ""))

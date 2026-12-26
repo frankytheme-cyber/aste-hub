@@ -61,6 +61,43 @@
       @media (max-width: 980px) {
         .bp-body { grid-template-columns: 1fr !important; }
         .bp-verdict { position: static !important; }
+        .detail-layout { grid-template-columns: minmax(0, 1fr) !important; gap: 18px !important; }
+        .detail-sidebar { position: static !important; order: -1; }
+      }
+      .detail-main { overflow-wrap: anywhere; }
+      @media (max-width: 700px) {
+        .site-header-inner { flex-wrap: wrap; gap: 16px; }
+        .site-header-inner > div:last-child { width: 100%; }
+        .site-nav { width: 100%; }
+        .site-nav-button { flex: 1; justify-content: center; padding: 9px 7px !important; white-space: nowrap; }
+        .status-content { flex-wrap: wrap; }
+        .status-content > span { min-width: 0; line-height: 1.4; }
+        .search-row { flex-wrap: wrap; padding: 10px 12px !important; }
+        .search-row > input { flex: 1 1 calc(100% - 34px) !important; font-size: 16px !important; }
+        .search-sort { width: 100% !important; }
+        .filter-row > select { flex: 1 1 calc(50% - 8px); max-width: none !important; min-width: 0; }
+        .filter-actions { width: 100%; margin-left: 0 !important; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--cream-dark); }
+      }
+      @media (max-width: 560px) {
+        .site-content { padding: 16px 16px 32px !important; }
+        .detail-container { padding: 0 16px 40px !important; }
+        .detail-topbar { padding: 10px 16px !important; gap: 8px; }
+        .detail-topbar-actions > span { display: none; }
+        .detail-heading { gap: 14px !important; }
+        .detail-heading > div:nth-child(2) { flex-basis: 100% !important; }
+        .detail-price { text-align: left !important; }
+        .detail-price > div:last-child { justify-content: flex-start !important; }
+        .detail-characteristics { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+        .detail-analysis { padding: 20px 16px !important; }
+        .filter-row > select { flex-basis: 100%; }
+        .filter-actions > button { min-height: 36px; }
+      }
+      @media (max-width: 400px) {
+        .site-nav-button .material-icons { display: none !important; }
+        .site-nav-button { font-size: 12px !important; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
       }
     </style>
   </head>

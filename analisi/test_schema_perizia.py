@@ -5,7 +5,6 @@ Esecuzione: python -m pytest analisi/test_schema_perizia.py
 
 import asyncio
 import json
-from types import SimpleNamespace
 
 import analisi.analizzatore as an
 from analisi.schema_perizia import SCHEMA_ANALISI, SPEC, normalizza
@@ -71,38 +70,20 @@ def test_normalizza_convenzioni_in_none():
     assert d["formalita_pregiudizievoli"]["ipoteche_iscritte"] == 0
 
 
-def test_analizza_perizia_legge_il_testo_dopo_il_thinking(monkeypatch):
-    """Con il pensiero adattivo la risposta puo' iniziare con un blocco thinking."""
+def test_analizza_perizia_codex_conserva_schema_e_calcoli(monkeypatch):
     risposta = _risposta_minima(**{"valori_economici.prezzo_mercato": 200000})
-    message = SimpleNamespace(
-        stop_reason="end_turn", model=an.MODEL_ANALISI,
-        usage=SimpleNamespace(input_tokens=1, output_tokens=1),
-        content=[SimpleNamespace(type="thinking", thinking=""),
-                 SimpleNamespace(type="text", text=json.dumps(risposta))],
-    )
     chiamate = []
 
-    async def finto_claude(client, **kwargs):
+    async def finto_codex(**kwargs):
         chiamate.append(kwargs)
-        return message
+        return json.dumps(risposta)
 
-    monkeypatch.setattr(an, "_chiama_claude", finto_claude)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(an, "esegui_codex", finto_codex)
     dati = asyncio.run(an.analizza_perizia(
         "testo perizia", {"offerta_minima": 100000.0, "tipo": "Appartamento"}))
 
-    assert chiamate[0]["output_config"]["format"]["schema"] is SCHEMA_ANALISI
-    assert chiamate[0]["model"] == "claude-sonnet-5-5"
-    # Il piano finanziario lo calcola Python dai valori estratti
+    assert chiamate[0]["schema"] is SCHEMA_ANALISI
+    assert "testo perizia" in chiamate[0]["messages"][0]["content"][0]["text"]
     assert dati["piano_finanziario"]["a_valore_mercato"] == 200000
     assert dati["risultati_finanziari"]["offerta_minima"] == 100000.0
     assert dati["piano_finanziario"]["roi_potenziale"] is not None
-
-
-def test_rifiuto_solleva_errore():
-    msg = SimpleNamespace(stop_reason="refusal", content=[])
-    try:
-        an.testo_risposta(msg)
-    except RuntimeError:
-        return
-    raise AssertionError("un rifiuto non deve essere letto come risposta")

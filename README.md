@@ -12,7 +12,7 @@ Aggregatore di aste immobiliari giudiziarie italiane. Raccoglie annunci da tre p
 
 ```bash
 # 1. Dipendenze Python
-./setup.sh
+./setup.sh                 # crea .venv e installa le dipendenze del backend
 
 # 2. Dipendenze frontend
 npm install
@@ -23,7 +23,21 @@ npm install
 Crea un file `.env` nella root del progetto:
 
 ```env
-ANTHROPIC_API_KEY=sk-ant-...   # Necessario per l'analisi PDF delle perizie
+CODEX_BIN=codex
+CODEX_MODEL=gpt-6.1-sol
+CODEX_HOME=/percorso/privato/codex
+```
+
+Installa la CLI ufficiale Codex e autenticala con `codex login` sotto l’utente che esegue il backend. Il portale usa `codex exec` per analisi, immagini e chat. Sul server la configurazione è nel servizio Aste Hub.
+
+L'entrypoint di produzione `api.produzione` richiede anche:
+
+```env
+ASTEHUB_URL=https://indirizzo-pubblico
+ASTEHUB_SECRET=chiave-casuale-per-i-cookie
+ASTEHUB_EMAIL=account-autorizzato@example.com
+GOOGLE_CLIENT_ID=...
+GOOGLE_CLIENT_SECRET=...
 ```
 
 ## Avvio
@@ -31,7 +45,7 @@ ANTHROPIC_API_KEY=sk-ant-...   # Necessario per l'analisi PDF delle perizie
 Apri **due terminali**:
 
 ```bash
-# Terminale 1 — Backend API (http://localhost:8000)
+# Terminale 1 — Backend API (http://localhost:8001)
 ./start.sh
 
 # Terminale 2 — Frontend React (http://localhost:5173)
@@ -39,6 +53,8 @@ npm run dev
 ```
 
 Il backend avvia uno scraping in background all’avvio se il catalogo è vuoto o più vecchio di 6 ore.
+
+Se il frontend segnala che `/api` non restituisce JSON, esegui `./setup.sh` se non l'hai già fatto, poi avvia `./start.sh` in un terminale separato. Controlla che `http://localhost:8001/api/status` restituisca JSON. Se usi una porta diversa, passa lo stesso valore a entrambi i processi: `API_PORT=8002 ./start.sh` e `API_PORT=8002 npm run dev`.
 
 ## Struttura
 
@@ -55,7 +71,7 @@ aste-hub/
 ├── analisi/
 │   ├── documenti.py      # Recupero URL documenti (PDF) per lotto
 │   ├── pdf_estrattore.py # Download e estrazione testo PDF
-│   ├── analizzatore.py   # Analisi perizia con Claude API
+│   ├── analizzatore.py   # Analisi perizia con Codex CLI
 │   └── cache.py          # Cache file-based analisi
 ├── data/
 │   ├── aste.json         # Catalogo (aggiornato all’avvio se più vecchio di 6h)
@@ -75,7 +91,7 @@ aste-hub/
 | `GET /api/stats` | Statistiche aggregate |
 | `GET /api/status` | Stato scraping in corso |
 | `GET /api/immobili/{id}/documenti` | URL documenti allegati (PDF) |
-| `POST /api/immobili/{id}/analisi` | Analisi perizia con Claude AI |
+| `POST /api/immobili/{id}/analisi` | Analisi perizia con Codex |
 | `GET /api/image-proxy?url=` | Proxy immagini portali esterni |
 | `GET /docs` | Documentazione interattiva Swagger |
 

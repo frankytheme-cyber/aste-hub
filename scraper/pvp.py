@@ -325,12 +325,10 @@ class PVPScraper(BaseAsteScraper):
             item.get("modalitaVendita") or item.get("tipoVendita") or ""
         )
 
-        # Offerta minima: dal campo API o fallback 75% prezzo base
+        # Usa solo la soglia pubblicata.
         offerta_min = item.get("offertaMinima")
         if offerta_min is not None:
             offerta_min = float(offerta_min)
-        elif prezzo:
-            offerta_min = round(float(prezzo) * 0.75, 2)
 
         # Immagine principale — campi reali dell'API PVP
         foto_url = None

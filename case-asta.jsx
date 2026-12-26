@@ -17,6 +17,7 @@ import {
   calcolaBusinessPlan,
   calcolaCompensoDelegato,
 } from "./businessPlan.js";
+import { readApiJson } from "./src/api-json.js";
 // Leaflet pesa ~150 KB: la mappa si scarica solo quando la si apre.
 const MappaAste = lazy(() => import("./MappaAste.jsx"));
 
@@ -75,6 +76,10 @@ function Icon({ name, size = 20, color, style: extra }) {
   );
 }
 
+function fmtImportoAsta(n) {
+  return n.toLocaleString("it-IT", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 });
+}
+
 function fmt(n) {
   if (!n || n <= 0) return "N/D";
   return n.toLocaleString("it-IT", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
@@ -111,7 +116,7 @@ function StatusBar({ status, onScrape, scraping, scrapeComplete }) {
       fontSize: 12, fontFamily:"var(--font-body)",
       transition:"background 0.4s ease",
     }}>
-      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:12 }}>
+      <div className="status-content" style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:12 }}>
         <span style={{ display:"flex", alignItems:"center", gap:6, color: hasData ? "#1a5e36" : "#8a6d00", fontWeight:500 }}>
           <Icon
             name={status.scraping_in_progress ? "sync" : hasData ? "check_circle" : "warning_amber"}
@@ -495,7 +500,7 @@ function CardImmobile({ item, onClick, index, isWishlisted, onToggleWishlist }) 
             fontFamily:"var(--font-display)", fontWeight:700,
             fontSize:22, color:"var(--navy)", letterSpacing:-0.5, lineHeight:1,
           }}>
-            {item.prezzo > 0 ? <>€ {fmt(item.prezzo)}</> : "Prezzo N/D"}
+            {item.prezzo > 0 ? <>€ {fmtImportoAsta(item.prezzo)}</> : "Prezzo N/D"}
           </div>
           {item.offerta_minima > 0 && (
             <div style={{
@@ -503,7 +508,7 @@ function CardImmobile({ item, onClick, index, isWishlisted, onToggleWishlist }) 
               display:"flex", alignItems:"center", gap:3,
             }}>
               <Icon name="south" size={12} color="var(--green)" />
-              Offerta minima € {fmt(item.offerta_minima)}
+              Offerta minima € {fmtImportoAsta(item.offerta_minima)}
             </div>
           )}
         </div>
@@ -1537,7 +1542,7 @@ function ChatPerizia({ item }) {
         const err = await r.json().catch(() => ({ detail: `Errore ${r.status}` }));
         throw new Error(err.detail || `Errore ${r.status}`);
       }
-      const d = await r.json();
+      const d = await readApiJson(r);
       setMessaggi(m => [...m, { ruolo: "assistente", contenuto: d.risposta }]);
     } catch (e) {
       setErrore(e.message);
@@ -2879,7 +2884,7 @@ function BusinessPlanLibero() {
           {btnNuovo}
         </div>
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(310px, 1fr))", gap: 18 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 310px), 1fr))", gap: 18 }}>
           {plans.map(p => (
             <div key={p.id}
               onClick={() => setSelectedId(p.id)}
@@ -2949,7 +2954,7 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
     if (!item?.id || item.descrizione !== undefined) return;
     let annullato = false;
     fetch(`${API_BASE}/immobili/${encodeURIComponent(item.id)}`)
-      .then(r => (r.ok ? r.json() : null))
+      .then(r => (r.ok ? readApiJson(r) : null))
       .then(d => { if (!annullato && d?.descrizione) setDescrizionePortale(d.descrizione); })
       .catch(() => { /* resta il titolo */ });
     return () => { annullato = true; };
@@ -2980,7 +2985,7 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
       // Auto-fetch analisi cached
       if (item?.id) {
         fetch(`${API_BASE}/immobili/${encodeURIComponent(item.id)}/analisi`)
-          .then(r => r.ok ? r.json() : null)
+          .then(r => r.ok ? readApiJson(r) : null)
           .then(d => { if (d) setAnalisi(d); })
           .catch(() => {});
       }
@@ -3001,12 +3006,12 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
     try {
       const r = await fetch(`${API_BASE}/immobili/${encodeURIComponent(item.id)}/documenti`);
       if (r.ok) {
-        setDocumenti(await r.json());
+        setDocumenti(await readApiJson(r));
       } else {
         setDocumenti({ documenti: [], errore: `Errore ${r.status}` });
       }
-    } catch {
-      setDocumenti({ documenti: [], errore: "Errore di rete" });
+    } catch (e) {
+      setDocumenti({ documenti: [], errore: e.message });
     }
     finally { setDocLoading(false); }
   };
@@ -3021,7 +3026,7 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
         const err = await r.json().catch(() => ({ detail: `Errore ${r.status}` }));
         throw new Error(err.detail || `Errore ${r.status}`);
       }
-      setAnalisi(await r.json());
+      setAnalisi(await readApiJson(r));
     } catch (e) {
       setAnalisiError(e.message);
     } finally {
@@ -3048,7 +3053,7 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
         const err = await r.json().catch(() => ({ detail: `Errore ${r.status}` }));
         throw new Error(err.detail || `Errore ${r.status}`);
       }
-      const updated = await r.json();
+      const updated = await readApiJson(r);
       onItemUpdate && onItemUpdate(updated);
       setEditOpen(false);
       // Se la lista documenti e' cambiata, invalida l'analisi cached
@@ -3083,7 +3088,7 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
         const err = await r.json().catch(() => ({ detail: `Errore ${r.status}` }));
         throw new Error(err.detail || `Errore ${r.status}`);
       }
-      setAnalisi(await r.json());
+      setAnalisi(await readApiJson(r));
     } catch (e) {
       setAnalisiError(e.message);
     } finally {
@@ -3131,7 +3136,7 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
       animation:"fadeUp 0.25s ease",
     }}>
       {/* ── Top bar ── */}
-      <div style={{
+      <div className="detail-topbar" style={{
         position:"sticky", top:0, zIndex:10,
         background:"var(--navy)", padding:"10px 24px",
         display:"flex", alignItems:"center", justifyContent:"space-between",
@@ -3149,7 +3154,7 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
         >
           <Icon name="arrow_back" size={18} color="#fff" /> Torna alla ricerca
         </button>
-        <div style={{ display:"flex", gap:8, alignItems:"center" }}>
+        <div className="detail-topbar-actions" style={{ display:"flex", gap:8, alignItems:"center" }}>
           {onToggleWishlist && (
             <button
               onClick={() => onToggleWishlist(item)}
@@ -3172,12 +3177,12 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
       </div>
 
       {/* ── Contenuto principale ── */}
-      <div style={{ maxWidth:1320, margin:"0 auto", padding:"0 24px 60px" }}>
+      <div className="detail-container" style={{ maxWidth:1320, margin:"0 auto", padding:"0 24px 60px" }}>
 
         {/* Intestazione: miniatura (solo se l'immagine esiste e si carica — manca
             in circa un lotto su cinque, e un riquadro grande vuoto spingeva giù
             tutto il contenuto), titolo, luogo e prezzo. */}
-        <div style={{
+        <div className="detail-heading" style={{
           display:"flex", justifyContent:"space-between", alignItems:"flex-start", flexWrap:"wrap",
           padding:"22px 0 16px", gap:20, borderBottom:"1px solid var(--border)",
         }}>
@@ -3227,7 +3232,7 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
               </a>
             )}
           </div>
-          <div style={{ textAlign:"right", flexShrink:0 }}>
+          <div className="detail-price" style={{ textAlign:"right", flexShrink:0 }}>
             <div style={{ fontSize:9.5, fontWeight:700, color:"var(--ink-muted)", textTransform:"uppercase", letterSpacing:0.8, marginBottom:4 }}>
               Prezzo base d'asta
             </div>
@@ -3235,12 +3240,12 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
               fontFamily:"var(--font-display)", fontWeight:700,
               fontSize:30, color:"var(--navy)", letterSpacing:-0.5, lineHeight:1,
             }}>
-              {item.prezzo > 0 ? <>€ {fmt(item.prezzo)}</> : "N/D"}
+              {item.prezzo > 0 ? <>€ {fmtImportoAsta(item.prezzo)}</> : "N/D"}
             </div>
             {item.offerta_minima > 0 && (
               <div style={{ display:"flex", alignItems:"center", justifyContent:"flex-end", gap:4, fontSize:12, color:"var(--green)", fontWeight:600, marginTop:5 }}>
                 <Icon name="south" size={12} color="var(--green)" />
-                Offerta min. € {fmt(item.offerta_minima)}
+                Offerta min. € {fmtImportoAsta(item.offerta_minima)}
               </div>
             )}
           </div>
@@ -3311,10 +3316,10 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
 
         {/* ── Grid: contenuto | sidebar (tab Panoramica) ── */}
         {detailTab === "panoramica" && (
-        <div style={{ display:"grid", gridTemplateColumns:"1fr 340px", gap:28, alignItems:"start" }}>
+        <div className="detail-layout" style={{ display:"grid", gridTemplateColumns:"minmax(0, 1fr) 340px", gap:28, alignItems:"start" }}>
 
           {/* ── Colonna sinistra: contenuto ── */}
-          <div style={{ display:"flex", flexDirection:"column", gap:20 }}>
+          <div className="detail-main" style={{ display:"flex", flexDirection:"column", gap:20, minWidth:0 }}>
 
             {/* Descrizione */}
             {analisi?.descrizione_immobile ? (
@@ -3357,7 +3362,7 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
                 <div style={{ display:"flex", alignItems:"center", gap:7, marginBottom:14, fontSize:11, fontWeight:700, color:"var(--navy)", textTransform:"uppercase", letterSpacing:1 }}>
                   <Icon name="list_alt" size={16} color="var(--terra)" /> Caratteristiche
                 </div>
-                <div style={{ display:"grid", gridTemplateColumns:"repeat(3, 1fr)", gap:1, borderRadius:8, overflow:"hidden", border:"1px solid var(--border)" }}>
+                <div className="detail-characteristics" style={{ display:"grid", gridTemplateColumns:"repeat(3, 1fr)", gap:1, borderRadius:8, overflow:"hidden", border:"1px solid var(--border)" }}>
                   {chars.map((d, i) => (
                     <div key={d.label} style={{
                       background:"var(--cream)", padding:"12px 14px",
@@ -3376,7 +3381,7 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
 
             {/* Analisi perizia */}
             {analisi && (
-              <div style={{ background:"var(--white)", borderRadius:12, padding:"28px 32px", border:"1px solid var(--border)" }}>
+              <div className="detail-analysis" style={{ background:"var(--white)", borderRadius:12, padding:"28px 32px", border:"1px solid var(--border)" }}>
                 <AnalisiPanel analisi={analisi} finanze={finanze}
                   primaCasa={primaCasa} setPrimaCasa={setPrimaCasa}
                   prezzoValore={prezzoValore} setPrezzoValore={setPrezzoValore}
@@ -3402,7 +3407,7 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
           </div>
 
           {/* ── Sidebar destra (sticky) ── */}
-          <div style={{ position:"sticky", top:70, display:"flex", flexDirection:"column", gap:10 }}>
+          <div className="detail-sidebar" style={{ position:"sticky", top:70, display:"flex", flexDirection:"column", gap:10, minWidth:0 }}>
 
             {/* Dati d'asta */}
             <div style={{
@@ -3494,6 +3499,11 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
             </div>
 
             {/* CTA */}
+            {item.url_tribunale && (
+              <a href={item.url_tribunale} target="_blank" rel="noopener noreferrer">
+                Scheda del Tribunale di {item.tribunale} · {item.url_tribunale.split("/").pop()}
+              </a>
+            )}
             {item.url_annuncio && (
               <a
                 href={item.url_annuncio} target="_blank" rel="noopener noreferrer"
@@ -3597,7 +3607,7 @@ function DetailPage({ item, onClose, isWishlisted, onToggleWishlist, onItemUpdat
               )}
               {documenti && documenti.documenti.length === 0 && (
                 <div style={{ borderTop:"1px solid var(--border)", padding:"10px 14px", fontSize:11, color:"var(--ink-muted)", fontStyle:"italic", textAlign:"center" }}>
-                  Nessun documento trovato.
+                  {documenti.errore || "Nessun allegato disponibile nella pubblicazione consultata."}
                 </div>
               )}
 
@@ -3793,6 +3803,15 @@ function normalizzaSort(s) {
 }
 
 const PREZZI_MAX = [50000, 100000, 150000, 250000, 500000];
+const TIPI_ABITAZIONE = ["Appartamento", "Villa / Casa indipendente"];
+const ZONE_ESCLUSE = "Acone,Santa Brigida,Contea,Petrognano";
+const RICERCHE_IN_EVIDENZA = [
+  { nome: "Pontassieve e dintorni", comune: "Pontassieve,Pelago,Rufina,Rignano sull'Arno", testo: "" },
+  { nome: "Pontassieve", comune: "Pontassieve", testo: "" },
+  { nome: "San Francesco di Pelago", comune: "Pelago", testo: "San Francesco" },
+  { nome: "Rufina", comune: "Rufina", testo: "" },
+  { nome: "Rosano", comune: "Rignano sull'Arno", testo: "Rosano" },
+];
 const ENTRO_GIORNI = [
   { giorni:30,  label:"Entro 30 giorni" },
   { giorni:90,  label:"Entro 3 mesi" },
@@ -3814,6 +3833,7 @@ const URL_INIT = (() => {
     regione: p.get("regione") || "Tutte le regioni",
     provincia: p.get("provincia") || "",
     comune: p.get("comune") || "",
+    escludi: p.get("escludi") || "",
     tipi: (p.get("tipi") || "").split(",").filter(Boolean),
     fonti: (p.get("fonti") || "").split(",").filter(Boolean),
     prezzoMin: p.get("prezzo_min") || "",
@@ -3834,6 +3854,7 @@ export default function CaseAstaApp() {
   const [regione, setRegione]     = useState(URL_INIT.regione);
   const [provincia, setProvincia] = useState(URL_INIT.provincia);
   const [comune, setComune]       = useState(URL_INIT.comune);
+  const [escludi, setEscludi] = useState(URL_INIT.escludi);
   const [tipi, setTipi]           = useState(URL_INIT.tipi);
   const [fonti, setFonti]         = useState(URL_INIT.fonti);
   const [prezzoMin, setPrezzoMin] = useState(URL_INIT.prezzoMin);
@@ -3900,7 +3921,7 @@ export default function CaseAstaApp() {
           const p = new URLSearchParams({ ids: ids.slice(i, i + 100).join(","), includi_passate: "true", limit: "100" });
           const r = await fetch(`${API_BASE}/immobili?${p}`);
           if (!r.ok) return;
-          for (const it of (await r.json()).items) trovati[it.id] = it;
+          for (const it of (await readApiJson(r)).items) trovati[it.id] = it;
         }
         if (annullato) return;
         const oggi = new Date().toISOString().slice(0, 10);
@@ -3949,7 +3970,7 @@ export default function CaseAstaApp() {
     const entry = {
       id: Date.now(),
       name,
-      filters: { search, regione, provincia, comune, tipi, fonti, prezzoMin, prezzoMax, dataInizio, dataFine, sortBy, pienaProprieta, soloLiberi, soloInteressanti },
+      filters: { search, regione, provincia, comune, escludi, tipi, fonti, prezzoMin, prezzoMax, dataInizio, dataFine, sortBy, pienaProprieta, soloLiberi, soloInteressanti },
     };
     setSavedSearches(prev => {
       if (prev.some(s => JSON.stringify(s.filters) === JSON.stringify(entry.filters))) return prev;
@@ -3957,7 +3978,7 @@ export default function CaseAstaApp() {
       localStorage.setItem("aste_saved_searches", JSON.stringify(next));
       return next;
     });
-  }, [search, regione, provincia, comune, tipi, fonti, prezzoMin, prezzoMax, dataInizio, dataFine, sortBy, pienaProprieta, soloLiberi, soloInteressanti]);
+  }, [search, regione, provincia, comune, escludi, tipi, fonti, prezzoMin, prezzoMax, dataInizio, dataFine, sortBy, pienaProprieta, soloLiberi, soloInteressanti]);
 
   const applySearch = useCallback((entry) => {
     const f = entry.filters;
@@ -3965,6 +3986,7 @@ export default function CaseAstaApp() {
     setRegione(f.regione || "Tutte le regioni");
     setProvincia(f.provincia || "");
     setComune(f.comune || "");
+    setEscludi(f.escludi || "");
     // Le ricerche salvate prima del multi-tipo hanno `tipo` stringa singola.
     setTipi(Array.isArray(f.tipi) ? f.tipi : (f.tipo && f.tipo !== "Tutti" ? [f.tipo] : []));
     setFonti(Array.isArray(f.fonti) ? f.fonti : []);
@@ -3998,7 +4020,7 @@ export default function CaseAstaApp() {
     try {
       const r = await fetch(`${API_BASE}/status`);
       if (r.ok) {
-        const d = await r.json();
+        const d = await readApiJson(r);
         setStatus(d);
 
         // Se lo scraping era in corso e ora e' finito, segnala reload
@@ -4025,6 +4047,7 @@ export default function CaseAstaApp() {
     if (regione !== "Tutte le regioni") params.set("regione", regione);
     if (provincia) params.set("provincia", provincia);
     if (comune) params.set("comune", comune);
+    if (escludi) params.set("escludi", escludi);
     if (tipi.length) params.set("tipo", tipi.join(","));
     if (fonti.length) params.set("fonte", fonti.join(","));
     if (prezzoMin) params.set("prezzo_min", prezzoMin);
@@ -4036,7 +4059,7 @@ export default function CaseAstaApp() {
     if (soloLiberi) params.set("solo_liberi", "true");
     if (soloInteressanti) params.set("solo_interessanti", "true");
     return params.toString();
-  }, [regione, provincia, comune, tipi, fonti, prezzoMin, prezzoMax, dataInizio, dataFine, search, pienaProprieta, soloLiberi, soloInteressanti]);
+  }, [regione, provincia, comune, escludi, tipi, fonti, prezzoMin, prezzoMax, dataInizio, dataFine, search, pienaProprieta, soloLiberi, soloInteressanti]);
 
   const fetchImmobili = useCallback(async (currentOffset = 0) => {
     setLoading(true);
@@ -4048,8 +4071,7 @@ export default function CaseAstaApp() {
       params.set("sort", sortBy);
 
       const r = await fetch(`${API_BASE}/immobili?${params}`);
-      if (!r.ok) throw new Error(`Errore API: ${r.status}`);
-      const data = await r.json();
+      const data = await readApiJson(r);
 
       setItems(currentOffset === 0 ? data.items : prev => [...prev, ...data.items]);
       setTotal(data.total);
@@ -4076,7 +4098,7 @@ export default function CaseAstaApp() {
 
   const resetFilters = () => {
     setRegione("Tutte le regioni"); setTipi([]);
-    setProvincia(""); setComune(""); setFonti([]);
+    setProvincia(""); setComune(""); setEscludi(""); setFonti([]);
     setPrezzoMin(""); setPrezzoMax("");
     // L'ordinamento non e' un filtro: "Azzera" non lo tocca.
     setDataInizio(""); setDataFine(""); setSearch("");
@@ -4085,7 +4107,7 @@ export default function CaseAstaApp() {
   };
 
   const hasAnyFilter = Boolean(
-    search || regione !== "Tutte le regioni" || provincia || comune || tipi.length || fonti.length ||
+    search || regione !== "Tutte le regioni" || provincia || comune || escludi || tipi.length || fonti.length ||
     prezzoMin || prezzoMax || dataInizio || dataFine || pienaProprieta || soloLiberi || soloInteressanti
   );
   // Quanti filtri sono impostati solo dal pannello "Altri filtri" (per il contatore).
@@ -4093,10 +4115,10 @@ export default function CaseAstaApp() {
     : !prezzoMin && PREZZI_MAX.includes(Number(prezzoMax)) ? String(Number(prezzoMax)) : "custom";
   const dataPresetMatch = !dataInizio && ENTRO_GIORNI.find(g => isoTraGiorni(g.giorni) === dataFine);
   const dataPreset = !dataInizio && !dataFine ? "" : dataPresetMatch ? String(dataPresetMatch.giorni) : "custom";
-  const altriFiltriAttivi = [comune, fonti.length > 0, prezzoPreset === "custom", dataPreset === "custom"]
+  const altriFiltriAttivi = [comune, escludi, fonti.length > 0, prezzoPreset === "custom", dataPreset === "custom"]
     .filter(Boolean).length;
   const filtriOltreTesto = hasAnyFilter && Boolean(
-    regione !== "Tutte le regioni" || provincia || comune || tipi.length || fonti.length ||
+    regione !== "Tutte le regioni" || provincia || comune || escludi || tipi.length || fonti.length ||
     prezzoMin || prezzoMax || dataInizio || dataFine || pienaProprieta || soloLiberi || soloInteressanti
   );
   // "Firenze (Toscana), Appartamento, fino a € 100.000" — per spiegare uno 0.
@@ -4138,7 +4160,7 @@ export default function CaseAstaApp() {
   }, [fetchImmobili]);
 
   // Campi di testo: debounce pieno per non rilanciare la fetch a ogni tasto.
-  useEffect(() => { requestFetch(300); }, [search, comune, prezzoMin, prezzoMax]);
+  useEffect(() => { requestFetch(300); }, [search, comune, escludi, prezzoMin, prezzoMax]);
 
   // Select e date: fetch quasi immediata. Al mount i due effect coalescono
   // (il secondo cancella il timer del primo) → una sola fetch iniziale.
@@ -4152,7 +4174,7 @@ export default function CaseAstaApp() {
     if (loading || total > 0 || !search.trim() || !filtriOltreTesto) return;
     const ctrl = new AbortController();
     fetch(`${API_BASE}/immobili?${new URLSearchParams({ q: search, limit: "1" })}`, { signal: ctrl.signal })
-      .then(r => (r.ok ? r.json() : null))
+      .then(r => (r.ok ? readApiJson(r) : null))
       .then(d => { if (d) setRisultatiSoloTesto(d.total); })
       .catch(() => {});
     return () => ctrl.abort();
@@ -4164,7 +4186,7 @@ export default function CaseAstaApp() {
     if (regione !== "Tutte le regioni") params.set("regione", regione);
     if (provincia) params.set("provincia", provincia);
     fetch(`${API_BASE}/facets?${params}`)
-      .then(r => (r.ok ? r.json() : null))
+      .then(r => (r.ok ? readApiJson(r) : null))
       .then(d => { if (d) setFacets(d); })
       .catch(() => {});
   }, [regione, provincia]);
@@ -4181,6 +4203,7 @@ export default function CaseAstaApp() {
     if (regione !== "Tutte le regioni") p.set("regione", regione);
     if (provincia) p.set("provincia", provincia);
     if (comune) p.set("comune", comune);
+    if (escludi) p.set("escludi", escludi);
     if (tipi.length) p.set("tipi", tipi.join(","));
     if (fonti.length) p.set("fonti", fonti.join(","));
     if (prezzoMin) p.set("prezzo_min", prezzoMin);
@@ -4196,7 +4219,7 @@ export default function CaseAstaApp() {
     if (detailId) p.set("id", detailId);
     const qs = p.toString();
     return qs ? `?${qs}` : window.location.pathname;
-  }, [search, regione, provincia, comune, tipi, fonti, prezzoMin, prezzoMax, dataInizio, dataFine, sortBy, pienaProprieta, soloLiberi, soloInteressanti, vista, view]);
+  }, [search, regione, provincia, comune, escludi, tipi, fonti, prezzoMin, prezzoMax, dataInizio, dataFine, sortBy, pienaProprieta, soloLiberi, soloInteressanti, vista, view]);
 
   // I filtri usano replaceState: niente entry di history mentre si digita.
   useEffect(() => {
@@ -4227,7 +4250,7 @@ export default function CaseAstaApp() {
     if (local) { openDetail(local); return; }
     try {
       const r = await fetch(`${API_BASE}/immobili/${encodeURIComponent(id)}`);
-      if (r.ok) openDetail(await r.json());
+      if (r.ok) openDetail(await readApiJson(r));
     } catch { /* backend non raggiungibile */ }
   }, [openDetail]);
 
@@ -4237,7 +4260,7 @@ export default function CaseAstaApp() {
     try {
       const r = await fetch(`${API_BASE}/immobili/${encodeURIComponent(id)}`);
       if (r.ok) {
-        setSelected(await r.json());
+        setSelected(await readApiJson(r));
         pendingIdRef.current = null;
         return;
       }
@@ -4346,7 +4369,7 @@ export default function CaseAstaApp() {
                             repeating-linear-gradient(0deg, #fff 0px, #fff 1px, transparent 1px, transparent 60px)`,
         }} />
         <div style={{ maxWidth:1200, margin:"0 auto", position:"relative" }}>
-          <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+          <div className="site-header-inner" style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
             <div style={{ display:"flex", alignItems:"center", gap:12 }}>
               <div style={{
                 width:38, height:38, borderRadius:8,
@@ -4369,7 +4392,7 @@ export default function CaseAstaApp() {
             </div>
             <div style={{ display:"flex", alignItems:"center", gap:8 }}>
               {/* Nav sezioni */}
-              <nav style={{
+              <nav className="site-nav" aria-label="Sezioni" style={{
                 display:"flex", gap:4, background:"rgba(255,255,255,0.08)",
                 border:"1px solid rgba(255,255,255,0.12)", borderRadius:9, padding:4,
               }}>
@@ -4380,7 +4403,7 @@ export default function CaseAstaApp() {
                 ].map(v => {
                   const on = view === v.k;
                   return (
-                    <button key={v.k} onClick={() => { setView(v.k); setConfermaSvuota(false); }}
+                    <button className="site-nav-button" key={v.k} onClick={() => { setView(v.k); setConfermaSvuota(false); }}
                       aria-current={on ? "page" : undefined}
                       style={{
                         display:"flex", alignItems:"center", gap:6,
@@ -4413,20 +4436,42 @@ export default function CaseAstaApp() {
         <StatusBar status={status} onScrape={handleScrape} scraping={scraping} scrapeComplete={scrapeComplete} />
       )}
 
-      <div style={{ maxWidth:1200, margin:"0 auto", padding:"20px 24px 40px" }}>
+      <div className="site-content" style={{ maxWidth:1200, margin:"0 auto", padding:"20px 24px 40px" }}>
 
         {view === "businessplan" && <BusinessPlanLibero />}
 
         {view === "ricerca" && (<>
 
+        <nav aria-label="Ricerche in evidenza" style={{ display:"flex", alignItems:"center", flexWrap:"wrap", gap:8, marginBottom:14 }}>
+          <strong style={{ color:"var(--navy)", fontSize:14, marginRight:4 }}>Ricerche in evidenza</strong>
+          {RICERCHE_IN_EVIDENZA.map(zona => {
+            const params = new URLSearchParams({
+              regione:"Toscana", provincia:"Firenze", comune:zona.comune, tipi:TIPI_ABITAZIONE.join(","),
+            });
+            params.set("escludi", ZONE_ESCLUSE);
+            if (zona.testo) params.set("q", zona.testo);
+            const attiva = escludi === ZONE_ESCLUSE && comune === zona.comune && search === zona.testo &&
+              tipi.length === TIPI_ABITAZIONE.length && TIPI_ABITAZIONE.every(t => tipi.includes(t));
+            return (
+              <a key={zona.comune} href={`?${params}`} aria-current={attiva ? "location" : undefined}
+                style={{ ...chipBase, display:"inline-flex", gap:5, alignItems:"center", minHeight:32,
+                  color:attiva ? "white" : "var(--navy)", background:attiva ? "var(--navy)" : "var(--white)",
+                  border:"1px solid var(--navy)", textDecoration:"none" }}>
+                <Icon name={attiva ? "check" : "place"} size={15} color="currentColor" />
+                {zona.nome}
+              </a>
+            );
+          })}
+        </nav>
+
         {/* ── Ricerca + filtri ──
             I filtri che si usano sempre (dove, cosa, quanto, quando) sono in vista;
             "Altri filtri" tiene solo comune, intervalli personalizzati e fonte. */}
-        <div style={{
+        <div className="search-panel" style={{
           marginBottom:20, background:"var(--white)", borderRadius:"var(--radius)",
           border:"1px solid var(--border)", boxShadow:"0 1px 4px rgba(0,0,0,0.04)",
         }}>
-          <div style={{ display:"flex", gap:8, alignItems:"center", padding:"6px 6px 6px 14px", borderBottom:"1px solid var(--cream-dark)" }}>
+          <div className="search-row" style={{ display:"flex", gap:8, alignItems:"center", padding:"6px 6px 6px 14px", borderBottom:"1px solid var(--cream-dark)" }}>
             <Icon name="search" size={20} color="var(--ink-muted)" />
             <input
               className="no-focus-ring"
@@ -4438,7 +4483,7 @@ export default function CaseAstaApp() {
               aria-label="Cerca immobili"
               value={search} onChange={e => setSearch(e.target.value)}
             />
-            <select
+            <select className="search-sort"
               aria-label="Ordina risultati"
               style={{ ...inputBase, width:"auto", background:"var(--cream)" }}
               value={sortBy} onChange={e => setSortBy(e.target.value)}
@@ -4447,7 +4492,7 @@ export default function CaseAstaApp() {
             </select>
           </div>
 
-          <div style={{ display:"flex", flexWrap:"wrap", gap:8, alignItems:"center", padding:"10px 12px" }}>
+          <div className="filter-row" style={{ display:"flex", flexWrap:"wrap", gap:8, alignItems:"center", padding:"10px 12px" }}>
             <select
               aria-label="Regione" style={selStyle(regione !== "Tutte le regioni")}
               value={regione}
@@ -4538,7 +4583,7 @@ export default function CaseAstaApp() {
               </button>
             ))}
 
-            <div style={{ marginLeft:"auto", display:"flex", gap:6, alignItems:"center" }}>
+            <div className="filter-actions" style={{ marginLeft:"auto", display:"flex", gap:6, alignItems:"center" }}>
               <button
                 aria-expanded={filtersOpen} onClick={() => setFiltersOpen(v => !v)}
                 style={{ ...linkBtn, color: altriFiltriAttivi ? "var(--terra)" : "var(--ink-light)" }}
@@ -4584,6 +4629,11 @@ export default function CaseAstaApp() {
                 <datalist id="comuni-list">
                   {(facets?.comuni || []).map(c => <option key={c.value} value={c.value} />)}
                 </datalist>
+              </div>
+              <div>
+                <label htmlFor="filtro-escludi" style={filterLabel}>Località escluse</label>
+                <input id="filtro-escludi" style={inputBase} value={escludi}
+                  placeholder="Separate da virgola" onChange={e => setEscludi(e.target.value)} />
               </div>
               <div>
                 <label htmlFor="filtro-prezzo-min" style={filterLabel}>Prezzo da €</label>
@@ -4702,7 +4752,7 @@ export default function CaseAstaApp() {
         {erroreBox}
 
         {vista === "lista" && (<>
-        <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill, minmax(310px, 1fr))", gap:18 }}>
+        <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill, minmax(min(100%, 310px), 1fr))", gap:18 }}>
           {loading && items.length === 0
             ? Array.from({ length: 9 }).map((_, i) => <Skeleton key={i} index={i} />)
             : items.map((item, i) => (
@@ -4840,7 +4890,7 @@ export default function CaseAstaApp() {
                 </button>
               </div>
             ) : (
-              <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill, minmax(310px, 1fr))", gap:18 }}>
+              <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill, minmax(min(100%, 310px), 1fr))", gap:18 }}>
                 {preferiti.map((item, i) => {
                   const st = statoPreferiti?.[item.id];
                   const card = (

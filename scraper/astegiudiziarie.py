@@ -453,8 +453,8 @@ class AsteGiudiziarieSpA(BaseAsteScraper):
         if not modalita and item.get("venditaTelematica") is not None:
             modalita = "Telematica" if item["venditaTelematica"] else "In presenza"
 
-        # Offerta minima: 75% del prezzo base (art. 571 c.p.c.)
-        offerta_min = round(float(prezzo) * 0.75, 2) if prezzo else None
+        # La soglia dipende dall'avviso. Lascia spazio al dato delle altre fonti.
+        offerta_min = self._safe_float(str(item.get("offertaMinima") or ""))
 
         # Immagine principale — urlPhoto può esistere anche senza hasFoto=True
         foto_url = None

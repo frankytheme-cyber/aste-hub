@@ -7,7 +7,7 @@ import asyncio
 import json
 import logging
 import os
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Optional
 
 from .pvp import PVPScraper
@@ -141,6 +141,9 @@ def _fondi_gruppo(group: list[dict]) -> dict:
     """Sceglie il miglior annuncio del gruppo e lo completa con gli altri."""
     best = dict(max(group, key=_score_lotto))
     altri = [i for i in group if i.get("id") != best.get("id")]
+    # Mantieni ricercabili anche i codici delle fonti fuse nel primo passaggio.
+    codici = {codice for i in group for codice in [i.get("id"), *i.get("id_alternativi", [])] if codice}
+    best["id_alternativi"] = sorted(codici - {best.get("id")})
     for campo in _CAMPI_COMPLEMENTARI:
         if best.get(campo) in (None, ""):
             valore = next((a[campo] for a in altri if a.get(campo) not in (None, "")), None)
@@ -392,8 +395,26 @@ def load_from_disk(path: str = DATA_FILE) -> dict:
         return {"updated_at": None, "count": 0, "items": []}
     try:
         with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (json.JSONDecodeError, OSError) as e:
+            data = json.load(f)
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            raise ValueError("struttura del catalogo non valida")
+        # Recupera i lotti leggibili anche se un record o i metadati sono corrotti.
+        items = [item for item in data["items"] if isinstance(item, dict) and item.get("id")]
+        updated_at = data.get("updated_at")
+        try:
+            if not isinstance(updated_at, str):
+                raise ValueError
+            timestamp = datetime.fromisoformat(updated_at.removesuffix("Z"))
+            if timestamp.tzinfo is not None:
+                timestamp = timestamp.astimezone(timezone.utc).replace(tzinfo=None)
+            updated_at = timestamp.isoformat() + "Z"
+        except (ValueError, OverflowError):
+            updated_at = None
+        if len(items) != len(data["items"]):
+            logger.warning("Catalogo parziale, scartati %d record", len(data["items"]) - len(items))
+            updated_at = None
+        return {"updated_at": updated_at, "count": len(items), "items": items}
+    except (ValueError, OSError) as e:
         logger.warning(f"[orchestratore] Errore lettura {path}: {e} — restituisco vuoto")
         return {"updated_at": None, "count": 0, "items": []}
 

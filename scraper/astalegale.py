@@ -268,7 +268,7 @@ class AstalegaleSpA(BaseAsteScraper):
         # "VenditaOnline", "AltraModalita" (quest'ultima non dice nulla -> None).
         tipo_vendita, modalita = normalizza_vendita(item.get("modalitaVendita"))
 
-        # Offerta minima: dal campo API o fallback 75% prezzo base. Il campo puo'
+        # Offerta minima: solo dal campo API. Il campo puo'
         # valere "-" (non ancora determinata): in quel caso _safe_float da' None.
         offerta_min_raw = item.get("offertaMinima")
         if isinstance(offerta_min_raw, str):
@@ -277,8 +277,6 @@ class AstalegaleSpA(BaseAsteScraper):
             offerta_min = float(offerta_min_raw)
         else:
             offerta_min = None
-        if offerta_min is None and prezzo:
-            offerta_min = round(float(prezzo) * 0.75, 2)
 
         # Immagine principale — prova più nomi di campo
         url_foto_raw = (

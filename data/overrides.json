@@ -1,4 +1,12 @@
 {
+  "pvp:4639657": {
+    "vendita": {
+      "data_asta": "2026-12-16",
+      "url_tribunale": "https://www.tribunale.firenze.giustizia.it/it/Aste/DettaglioImmobile/B2435647",
+      "offerta_minima": 45173.76,
+      "mq": 207
+    }
+  },
   "pvp:4548535": {
     "indirizzo": "Località Contea, 1, 50068 Contea FI, Italia",
     "perizia_url": "https://documents.astalegale.net/file/0/4e2d4d8638602c829c0b70edf9952ac5/2297817-D?cd=true"

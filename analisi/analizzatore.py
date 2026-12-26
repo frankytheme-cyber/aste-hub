@@ -1,15 +1,14 @@
 """
-Analisi strutturata della perizia di stima tramite Claude API.
+Analisi strutturata della perizia di stima tramite Codex.
 Estrae: stato di possesso, conformita edilizia, abusi, stima ROI.
 """
 
-import asyncio
 import json
 import logging
 import re
 from typing import Optional
 
-import anthropic
+from analisi.codex import MODEL_ANALISI, esegui_codex
 
 from analisi.schema_perizia import CONVENZIONI, SCHEMA_ANALISI, normalizza
 
@@ -62,60 +61,6 @@ def _estrai_rendita_da_testo(testo: str) -> Optional[float]:
     totale = round(sum(distinti), 2)
     logger.info("Rendita catastale da fallback testuale: valori %s → %.2f", distinti, totale)
     return totale
-
-
-# Fallback lato server (beta, solo Claude API): se i classificatori di sicurezza
-# rifiutano la richiesta, l'API la ripete sul modello che Anthropic raccomanda per
-# quella categoria. Una perizia non dovrebbe mai attivarli, ma un falso positivo
-# senza fallback lascerebbe l'utente con un errore e nessuna analisi.
-_BETA_FALLBACK = "server-side-fallback-2026-07-01"
-
-
-async def _stream(client: anthropic.AsyncAnthropic, **kwargs):
-    # Streaming: con il pensiero adattivo e max_tokens alti una richiesta non in
-    # streaming rischia il timeout HTTP. get_final_message ricompone la risposta.
-    async with client.beta.messages.stream(
-        betas=[_BETA_FALLBACK], extra_body={"fallbacks": "default"}, **kwargs
-    ) as stream:
-        message = await stream.get_final_message()
-    if message.model != kwargs.get("model"):
-        logger.warning("Risposta servita dal modello di fallback %s", message.model)
-    return message
-
-
-async def _chiama_claude(client: anthropic.AsyncAnthropic, **kwargs):
-    """
-    Chiama Claude (in streaming, con fallback lato server) con retry esponenziale
-    su errore 529 (overloaded). Fino a 5 tentativi: attese 10s, 20s, 40s, 80s.
-    Le attese sono piu' lunghe del backoff interno dell'SDK (max_retries), che
-    per i picchi di sovraccarico prolungati non basta.
-
-    Il client e' asincrono: con quello sincrono la chiamata (decine di secondi
-    per una perizia) bloccava l'event loop e con esso tutto il backend.
-    """
-    ritardi = [10, 20, 40, 80]
-    for tentativo, ritardo in enumerate(ritardi, start=1):
-        try:
-            return await _stream(client, **kwargs)
-        except anthropic.APIStatusError as e:
-            if e.status_code == 529:
-                logger.warning(
-                    "Claude sovraccarico (529) — tentativo %d/%d, riprovo tra %ds",
-                    tentativo, len(ritardi) + 1, ritardo,
-                )
-                await asyncio.sleep(ritardo)
-            else:
-                raise
-    # Ultimo tentativo: lascia propagare l'eccezione
-    return await _stream(client, **kwargs)
-
-
-def testo_risposta(message) -> str:
-    """Testo della risposta. Si legge per tipo di blocco, non per posizione: con
-    il pensiero adattivo la risposta puo' iniziare con un blocco ``thinking``."""
-    if message.stop_reason == "refusal":
-        raise RuntimeError("Claude ha rifiutato la richiesta.")
-    return "".join(b.text for b in message.content if b.type == "text").strip()
 
 
 PROMPT_ANALISI = """\
@@ -486,14 +431,9 @@ La perizia (testo e/o immagini) e i dati autorevoli di questo lotto sono forniti
 # Riutilizzato identico ad ogni richiesta → cache hit dopo la prima.
 PROMPT_SYSTEM_ANALISI = PROMPT_ANALISI.format(convenzioni=CONVENZIONI)
 
-# Modello unico per analisi, descrizione e chat. Claude Sonnet 5.5: output
-# strutturati, prompt caching (prefisso minimo 512 token; il system prompt ne ha
-# ~4000), finestra 1M. Il pensiero adattivo e' attivo di default: la profondita'
-# si regola con l'effort, e max_tokens deve lasciare spazio anche al pensiero.
-MODEL_ANALISI = "claude-sonnet-5-5"
+# Intensità di ragionamento per le tre operazioni del portale.
 EFFORT_ANALISI = "medium"       # estrazione + valutazione legale di un documento lungo
 EFFORT_DESCRIZIONE = "low"      # riscrittura discorsiva di dati gia' estratti
-MAX_TOKENS_ANALISI = 64000
 
 
 # ─── Parametri stima spese d'asta (configurabili) ─────────────────────────────
@@ -653,7 +593,7 @@ async def analizza_perizia(
     immagini_pdf: Optional[list] = None,
 ) -> dict:
     """
-    Analizza la perizia tramite Claude API.
+    Analizza la perizia tramite Codex.
 
     Args:
         testo: Testo estratto dal PDF (puo' essere vuoto se si usano le immagini)
@@ -665,7 +605,6 @@ async def analizza_perizia(
     """
     import base64
 
-    client = anthropic.AsyncAnthropic(max_retries=4)  # Legge ANTHROPIC_API_KEY da env
 
     comune = immobile.get("comune") or ""
     indirizzo = immobile.get("indirizzo") or immobile.get("url_annuncio") or ""
@@ -699,7 +638,7 @@ async def analizza_perizia(
             )
         else:
             testo_perizia_msg = "[Le pagine della perizia sono nelle immagini allegate qui sotto.]"
-            logger.info("Analisi vision pura: %d pagine inviate a Claude", len(immagini_pdf))
+            logger.info("Analisi vision pura: %d pagine inviate a Codex", len(immagini_pdf))
 
         content: list[dict] = [{"type": "text", "text": f"{header_dati}\nPERIZIA:\n{testo_perizia_msg}"}]
         for img_bytes in immagini_pdf:
@@ -719,39 +658,13 @@ async def analizza_perizia(
             "text": f"{header_dati}\nPERIZIA:\n{testo_troncato}",
         }]
 
-    message = await _chiama_claude(
-        client,
-        model=MODEL_ANALISI,
-        max_tokens=MAX_TOKENS_ANALISI,
-        output_config={
-            "effort": EFFORT_ANALISI,
-            "format": {"type": "json_schema", "schema": SCHEMA_ANALISI},
-        },
-        system=[{
-            "type": "text",
-            "text": PROMPT_SYSTEM_ANALISI,
-            "cache_control": {"type": "ephemeral"},
-        }],
+    risposta = await esegui_codex(
+        system=PROMPT_SYSTEM_ANALISI,
         messages=[{"role": "user", "content": content}],
+        schema=SCHEMA_ANALISI,
+        effort=EFFORT_ANALISI,
     )
-
-    u = message.usage
-    logger.info(
-        "Claude usage — input:%d cache_read:%d cache_write:%d output:%d stop:%s",
-        getattr(u, "input_tokens", 0),
-        getattr(u, "cache_read_input_tokens", 0) or 0,
-        getattr(u, "cache_creation_input_tokens", 0) or 0,
-        getattr(u, "output_tokens", 0),
-        message.stop_reason,
-    )
-
-    if message.stop_reason == "max_tokens":
-        raise RuntimeError(
-            f"Risposta Claude troncata ({u.output_tokens} token output): "
-            "aumenta max_tokens o riduci il testo della perizia in input."
-        )
-    # Output strutturato: il testo e' JSON valido conforme a SCHEMA_ANALISI.
-    dati = normalizza(json.loads(testo_risposta(message)))
+    dati = normalizza(json.loads(risposta))
 
     # Fallback rendita catastale: se il modello non l'ha estratta, cercala nel testo
     # integrale della perizia (i documenti). Alimenta poi il prezzo-valore e il
@@ -798,7 +711,6 @@ async def genera_descrizione(dati_analisi: dict) -> str:
     Returns:
         Stringa con la descrizione dell'immobile (testo puro, senza markup)
     """
-    client = anthropic.AsyncAnthropic(max_retries=4)
 
     # Invia solo le sezioni rilevanti per la descrizione, escludendo valori economici
     # e criticita' (non pertinenti a un annuncio)
@@ -808,11 +720,8 @@ async def genera_descrizione(dati_analisi: dict) -> str:
         if k in dati_analisi
     }
 
-    message = await _chiama_claude(
-        client,
-        model=MODEL_ANALISI,
-        max_tokens=8000,
-        output_config={"effort": EFFORT_DESCRIZIONE},
+    return await esegui_codex(
+        effort=EFFORT_DESCRIZIONE,
         messages=[{
             "role": "user",
             "content": PROMPT_DESCRIZIONE.format(
@@ -820,5 +729,3 @@ async def genera_descrizione(dati_analisi: dict) -> str:
             ),
         }],
     )
-
-    return testo_risposta(message)

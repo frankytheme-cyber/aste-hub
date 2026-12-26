@@ -8,9 +8,9 @@ import json
 import logging
 from typing import Optional
 
-import anthropic
 
-from analisi.analizzatore import _chiama_claude, MODEL_ANALISI, testo_risposta
+
+from analisi.codex import esegui_codex
 
 logger = logging.getLogger(__name__)
 
@@ -82,11 +82,10 @@ async def chat_perizia(
     Returns:
         La risposta testuale dell'assistente.
     """
-    client = anthropic.AsyncAnthropic(max_retries=4)
 
     system = _costruisci_system(analisi)
 
-    # Mappa la storia nel formato Anthropic, troncando ai messaggi piu' recenti.
+    # Mappa la storia nel formato della conversazione, troncando ai messaggi piu' recenti.
     messages: list[dict] = []
     for m in (storia or [])[-_MAX_STORIA:]:
         contenuto = (m.get("contenuto") or "").strip()
@@ -101,27 +100,4 @@ async def chat_perizia(
     if messages[0]["role"] != "user":
         messages = messages[1:]
 
-    message = await _chiama_claude(
-        client,
-        model=MODEL_ANALISI,
-        # Spazio anche per il pensiero adattivo (attivo di default sul modello).
-        max_tokens=16000,
-        output_config={"effort": EFFORT_CHAT},
-        system=[{
-            "type": "text",
-            "text": system,
-            "cache_control": {"type": "ephemeral"},
-        }],
-        messages=messages,
-    )
-
-    u = message.usage
-    logger.info(
-        "Chat perizia usage — input:%d cache_read:%d cache_write:%d output:%d",
-        getattr(u, "input_tokens", 0),
-        getattr(u, "cache_read_input_tokens", 0) or 0,
-        getattr(u, "cache_creation_input_tokens", 0) or 0,
-        getattr(u, "output_tokens", 0),
-    )
-
-    return testo_risposta(message)
+    return await esegui_codex(system=system, messages=messages, effort=EFFORT_CHAT)

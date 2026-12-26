@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 import unicodedata
 from collections import Counter
@@ -92,7 +93,12 @@ def _documenti_manuali_meta(ov: dict) -> list:
 
 
 def _merge_overrides(item: dict, overrides: dict) -> dict:
-    ov = overrides.get(item.get("id") or "")
+    ov = overrides.get(item.get("id") or "", {})
+    # La fonte principale può cambiare dopo la deduplica fra portali.
+    pvp = item.get("id_pvp")
+    vendita = (overrides.get(f"pvp:{pvp}", {}) if pvp else ov).get("vendita")
+    if vendita and vendita.get("data_asta") == item.get("data_asta"):
+        item = {**item, **vendita}
     if not ov:
         return item
     merged = {**item}
@@ -114,26 +120,18 @@ def _apply_overrides(items: list) -> list:
 
 
 # ─── Cache in-memory dei dati su disco ──────────────────────────────────────────
-# aste.json viene riletto ad ogni richiesta GET: con migliaia di immobili è I/O
-# sprecato. Teniamo in memoria l'ultimo contenuto, invalidandolo solo quando il
-# file cambia (confronto mtime). Lo scraping chiama save_to_disk → mtime cambia →
-# il prossimo load ricarica automaticamente.
-
-_data_cache: dict = {"mtime": None, "data": None}
+# Il salvataggio atomico sostituisce il file anche a parità di mtime.
+@lru_cache(maxsize=1)
+def _catalogo_cached(path: str, inode: int, mtime_ns: int) -> dict:
+    return _load_from_disk_raw(path)
 
 
 def load_from_disk(path: str = DATA_FILE) -> dict:
-    """Wrapper con cache in-memory di load_from_disk, invalidata sul mtime del file."""
     try:
-        mtime = os.path.getmtime(path)
+        stat = os.stat(path)
     except OSError:
-        mtime = None
-    if _data_cache["data"] is not None and _data_cache["mtime"] == mtime:
-        return _data_cache["data"]
-    data = _load_from_disk_raw(path)
-    _data_cache["mtime"] = mtime
-    _data_cache["data"] = data
-    return data
+        return _load_from_disk_raw(path)
+    return _catalogo_cached(path, stat.st_ino, stat.st_mtime_ns)
 
 
 # ─── Lifecycle ────────────────────────────────────────────────────────────────
@@ -152,15 +150,13 @@ def _lancia_in_background(coro) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """All'avvio: lancia uno scraping se i dati sono assenti o vecchi."""
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        logger.warning("ANTHROPIC_API_KEY non configurata — l'analisi perizie non funzionera'")
+
 
     data = load_from_disk()
     should_scrape = (
-        data["count"] == 0 or
-        (data["updated_at"] and
-         datetime.fromisoformat(data["updated_at"].rstrip("Z")) <
-         datetime.utcnow() - timedelta(hours=CACHE_TTL_HOURS))
+        not data["count"] or not data["updated_at"] or
+        datetime.fromisoformat(data["updated_at"].removesuffix("Z")) <
+        datetime.utcnow() - timedelta(hours=CACHE_TTL_HOURS)
     )
     if should_scrape:
         logger.info("Dati assenti o vecchi — lancio scraping iniziale in background")
@@ -254,7 +250,7 @@ def _split_csv(v) -> Optional[list]:
     """'Lombardia,Veneto' -> ['lombardia', 'veneto'] (normalizzati). None/'' -> None."""
     if not v:
         return None
-    vals = [_norm(x) for x in v.split(",") if x.strip()]
+    vals = [_norm(x.strip()) for x in v.split(",") if x.strip()]
     return vals or None
 
 
@@ -272,7 +268,7 @@ def _apply_filters(items: list, regione, tipo, prezzo_min, prezzo_max, data_fine
                    provincia=None, comune=None, fonte=None, tribunale=None,
                    data_inizio=None, includi_passate: bool = False,
                    solo_piena_proprieta: bool = False, solo_liberi: bool = False,
-                   solo_interessanti: bool = False, ids=None) -> list:
+                   solo_interessanti: bool = False, ids=None, escludi=None) -> list:
     """Filtra in memoria la lista di immobili.
 
     regione/tipo/fonte accettano piu' valori separati da virgola.
@@ -309,9 +305,28 @@ def _apply_filters(items: list, regione, tipo, prezzo_min, prezzo_max, data_fine
         p = _norm(PROVINCE_NOMI.get(provincia.strip().upper(), provincia))
         filtered = [i for i in filtered if _norm(i.get("provincia")) == p]
 
-    if comune:
-        c = _norm(comune)
-        filtered = [i for i in filtered if _norm(i.get("comune")) == c]
+    comuni = _split_csv(comune)
+    if comuni:
+        filtered = [i for i in filtered if _norm(i.get("comune")) in comuni]
+
+    esclusioni = _split_csv(escludi)
+    if esclusioni:
+        # Confini di parola: "Acone" non deve escludere, ad esempio, "Bacone".
+        varianti = {"santa brigida": ["s brigida", "s ta brigida"]}
+        nomi = [nome for voce in esclusioni for nome in [voce, *varianti.get(voce, [])]]
+        alternative = []
+        for nome in nomi:
+            parole = re.findall(r"\w+", nome)
+            if parole:
+                alternative.append(r"[\W_]*".join(map(re.escape, parole)))
+        if alternative:
+            luogo_escluso = re.compile(r"\b(?:" + "|".join(alternative) + r")\b")
+
+            def escluso(item):
+                return any(luogo_escluso.search(_norm((item.get(campo) or "").replace("’", "'")))
+                           for campo in ("comune", "indirizzo", "titolo", "descrizione"))
+
+            filtered = [i for i in filtered if not escluso(i)]
 
     if tribunale:
         t = _norm(tribunale)
@@ -351,7 +366,8 @@ def _apply_filters(items: list, regione, tipo, prezzo_min, prezzo_max, data_fine
                 breve = _norm(" ".join(filter(None, [
                     i.get("titolo"), i.get("comune"), i.get("indirizzo"),
                     i.get("tipo"), i.get("provincia"), i.get("regione"),
-                    i.get("tribunale"),
+                    i.get("tribunale"), i.get("id"), str(i.get("id_pvp") or ""),
+                    i.get("url_tribunale"), *(i.get("id_alternativi") or []),
                 ])))
                 descrizione = i.get("descrizione")
                 return f"{breve} {_norm_descrizione(descrizione)}" if descrizione else breve
@@ -373,7 +389,7 @@ async def status():
     """Stato del sistema: dati disponibili, ultimo aggiornamento."""
     data = load_from_disk()
     # Conta solo le aste attive (non ancora svolte), coerente con la lista mostrata.
-    count_attive = sum(1 for i in data.get("items", []) if _asta_attiva(i))
+    count_attive = sum(1 for i in data.get("items", []) if _is_immobile(i) and _asta_attiva(i))
     resp = {
         "count": count_attive,
         "updated_at": data["updated_at"],
@@ -409,7 +425,7 @@ def _filtri_richiesta(
     data_fine: Optional[str] = Query(None, description="YYYY-MM-DD, aste entro questa data"),
     q: Optional[str] = Query(None, description="Ricerca testuale (piu' parole = AND)"),
     provincia: Optional[str] = Query(None, description="Provincia (sigla o nome)"),
-    comune: Optional[str] = Query(None, description="Comune (match esatto, case/accent-insensitive)"),
+    comune: Optional[str] = Query(None, description="Comune/i separati da virgola (match esatto)"),
     fonte: Optional[str] = Query(None, description="Fonte/i, separate da virgola"),
     tribunale: Optional[str] = Query(None, description="Tribunale"),
     data_inizio: Optional[str] = Query(None, description="YYYY-MM-DD, aste da questa data"),
@@ -417,6 +433,7 @@ def _filtri_richiesta(
     solo_piena_proprieta: bool = Query(False, description="Escludi quote, nuda proprieta', usufrutto"),
     solo_liberi: bool = Query(False, description="Solo immobili dichiarati liberi"),
     solo_interessanti: bool = Query(False, description="Solo lotti con giudizio 'interessante' (sconto OMI >= 30%, nessun rischio)"),
+    escludi: Optional[str] = Query(None, description="Località o indirizzi da escludere, separati da virgola"),
     ids: Optional[str] = Query(None, description="Solo questi lotti (id separati da virgola), es. i preferiti"),
 ) -> dict:
     """Filtri comuni a lista e mappa (dipendenza FastAPI): stessi parametri,
@@ -426,7 +443,7 @@ def _filtri_richiesta(
         data_fine=data_fine, q=q, provincia=provincia, comune=comune, fonte=fonte,
         tribunale=tribunale, data_inizio=data_inizio, includi_passate=includi_passate,
         solo_piena_proprieta=solo_piena_proprieta, solo_liberi=solo_liberi,
-        solo_interessanti=solo_interessanti, ids=ids,
+        solo_interessanti=solo_interessanti, ids=ids, escludi=escludi,
     )
 
 
@@ -818,7 +835,7 @@ def _calcola_alert_biennio_condominio(risultato: dict) -> Optional[dict]:
 async def get_documenti(item_id: str):
     """Recupera la lista dei documenti (PDF) allegati al lotto."""
     from urllib.parse import unquote
-    from analisi.documenti import fetch_documenti_per_fonte
+    from analisi.documenti import fetch_documenti_per_fonte, DocumentiNonDisponibili
 
     decoded_id = unquote(item_id)
     data = load_from_disk()
@@ -835,7 +852,10 @@ async def get_documenti(item_id: str):
     if immobile.get("documenti"):
         return {"documenti": override_docs + immobile["documenti"]}
 
-    documenti = await fetch_documenti_per_fonte(immobile)
+    try:
+        documenti = await fetch_documenti_per_fonte(immobile)
+    except DocumentiNonDisponibili as e:
+        return {"documenti": override_docs, "errore": str(e)}
     return {"documenti": override_docs + documenti}
 
 
@@ -878,7 +898,7 @@ _KEYWORD_PERIZIA = (
 _KEYWORD_SPESE = ["spese", "condominio", "condominiali", "tabella", "oneri", "bilancio", "rata"]
 
 # Tetto complessivo di pagine renderizzate come immagini per la modalità vision,
-# sommando tutti i documenti analizzati (limite pratico per la richiesta a Claude).
+# sommando tutti i documenti analizzati (limite pratico per la richiesta a Codex).
 _MAX_PAGINE_VISION = 25
 
 
@@ -951,7 +971,7 @@ async def analizza_immobile(item_id: str):
 
 async def _analizza_immobile(decoded_id: str) -> dict:
     from analisi.cache import get_analisi, set_analisi
-    from analisi.documenti import fetch_documenti_per_fonte
+    from analisi.documenti import fetch_documenti_per_fonte, DocumentiNonDisponibili
     from analisi.pdf_estrattore import scarica_pdf
     from analisi.analizzatore import analizza_perizia, genera_descrizione
 
@@ -973,15 +993,18 @@ async def _analizza_immobile(decoded_id: str) -> dict:
     if documenti_manuali:
         documenti_da_analizzare = documenti_manuali
     else:
-        documenti = await fetch_documenti_per_fonte(immobile)
-        perizia = next((d for d in documenti if d["tipo"] == "perizia"), None)
-        if not perizia:
+        try:
+            documenti = await fetch_documenti_per_fonte(immobile)
+        except DocumentiNonDisponibili as e:
+            raise HTTPException(status_code=502, detail=str(e)) from e
+        perizie = [d for d in documenti if d["tipo"] == "perizia"]
+        if not perizie:
             raise HTTPException(
                 status_code=404,
                 detail="Perizia non trovata per questo lotto. "
                        "Il portale potrebbe non esporre i documenti via API."
             )
-        documenti_da_analizzare = [perizia]
+        documenti_da_analizzare = perizie
 
     # Download ed estrazione di ogni documento; testi concatenati, immagini aggregate.
     multi = len(documenti_da_analizzare) > 1
@@ -1013,6 +1036,13 @@ async def _analizza_immobile(decoded_id: str) -> dict:
         if immagini_doc:
             immagini_pdf.extend(immagini_doc)
 
+    # Ripartisce il budget testuale tra i documenti: una perizia lunga non deve
+    # consumare tutto il contesto prima delle integrazioni che la correggono.
+    if multi and testi:
+        quota = (48000 // len(testi))
+        testi = [t if len(t) <= quota else t[:quota] + "\n[Documento troncato per limite di contesto]"
+                 for t in testi]
+
     # Tetto complessivo di pagine-immagine sommando tutti i documenti.
     immagini_pdf = immagini_pdf[:_MAX_PAGINE_VISION] if immagini_pdf else None
     testo = "\n".join(testi)
@@ -1028,7 +1058,7 @@ async def _analizza_immobile(decoded_id: str) -> dict:
                    "Inserisci un link diretto al PDF nelle correzioni."
         )
 
-    # Analisi con Claude API (testo o vision)
+    # Analisi con Codex API (testo o vision)
     try:
         risultato = await analizza_perizia(testo, immobile, immagini_pdf=immagini_pdf)
     except Exception as e:
@@ -1150,7 +1180,7 @@ async def chat_immobile(item_id: str, payload: dict = Body(...)):
 async def arricchisci_omi(background_tasks: BackgroundTasks):
     """
     Aggiunge quotazioni_omi e roi_omi a tutte le analisi in cache che ne sono prive,
-    senza re-invocare Claude. Risponde subito; l'aggiornamento avviene in background.
+    senza re-invocare Codex. Risponde subito; l'aggiornamento avviene in background.
     """
     if _omi_enrichment.get("in_progress"):
         return JSONResponse(
@@ -1196,7 +1226,7 @@ async def stats():
     """Statistiche aggregate sui dati disponibili (solo aste attive)."""
     data = load_from_disk()
     # Solo aste non ancora svolte, coerente con la lista e con /api/status.
-    items = [i for i in data.get("items", []) if _asta_attiva(i)]
+    items = [i for i in data.get("items", []) if _is_immobile(i) and _asta_attiva(i)]
 
     if not items:
         return {"message": "Nessun dato disponibile. Avvia /api/scrape"}

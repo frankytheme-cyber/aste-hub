@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { readApiJson } from "./src/api-json.js";
 
 // Codici giudizio dal backend: 1 interessante, 0 da valutare, -1 rischioso.
 const GIUDIZI = {
@@ -39,7 +40,7 @@ export default function MappaAste({ apiBase, query, onOpen }) {
     const ctrl = new AbortController();
     setStato(s => ({ ...s, loading: true, error: null }));
     fetch(`${apiBase}/immobili/mappa?${query}`, { signal: ctrl.signal })
-      .then(r => { if (!r.ok) throw new Error(`Errore API: ${r.status}`); return r.json(); })
+      .then(readApiJson)
       .then(d => {
         const map = mapRef.current, layer = layerRef.current;
         if (!map) return;

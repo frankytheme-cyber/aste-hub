@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "api/login.html"
+        ],
+        "createdAt": "2026-11-26T10:21:39.474Z",
+        "reason": "Scelta intenzionale: il login riprende il fondo #f6f4f0 definito in index.html per uniformarsi al sito, come richiesto dall’utente."
+      }
+    ]
+  }
+}
